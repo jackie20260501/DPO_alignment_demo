@@ -1,0 +1,28 @@
+# Base model for the demo. Qwen2.5-0.5B-Instruct is Apache-2.0 licensed.
+model_name: Qwen/Qwen2.5-0.5B-Instruct
+
+# Dataset must be JSONL with prompt/chosen/rejected fields.
+dataset_path: data/preference_dataset.jsonl
+
+# Trained adapter/model output directory.
+output_dir: models/dpo_aligned_model
+
+# LoRA keeps the demo small enough for typical local/WSL GPU setups.
+use_lora: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+
+# DPO training parameters.
+learning_rate: 5.0e-6
+num_train_epochs: 1
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 4
+beta: 0.1
+max_prompt_length: 512
+max_length: 1024
+
+# Logging/checkpoint behavior.
+logging_steps: 1
+save_steps: 50
+seed: 42
