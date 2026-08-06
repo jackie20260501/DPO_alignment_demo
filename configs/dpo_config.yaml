@@ -26,3 +26,6 @@ max_length: 1024
 logging_steps: 1
 save_steps: 50
 seed: 42
+
+fp16: true
+bf16: false

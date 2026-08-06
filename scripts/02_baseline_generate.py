@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate responses from a base or trained model for comparison."""
+"""Generate responses from a base model or a DPO LoRA adapter for comparison."""
 
 from __future__ import annotations
 
@@ -11,6 +11,11 @@ from typing import Any
 import torch
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
+
+try:
+    from peft import PeftModel
+except ImportError:  # pragma: no cover
+    PeftModel = None
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -28,6 +33,69 @@ def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     with path.open("w", encoding="utf-8") as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def adapter_config_path(model_path: str) -> Path | None:
+    path = Path(model_path)
+    config_path = path / "adapter_config.json"
+    if path.exists() and config_path.exists():
+        return config_path
+    return None
+
+
+def load_adapter_config(config_path: Path) -> dict[str, Any]:
+    with config_path.open("r", encoding="utf-8") as handle:
+        config = json.load(handle)
+    if not isinstance(config, dict):
+        raise ValueError(f"Invalid adapter config: {config_path}")
+    return config
+
+
+def tokenizer_source_for(model_path: str, base_model_name: str | None) -> str:
+    local_path = Path(model_path)
+    tokenizer_files = ["tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt"]
+    if local_path.exists() and any((local_path / name).exists() for name in tokenizer_files):
+        return model_path
+    return base_model_name or model_path
+
+
+def load_model_and_tokenizer(model_path: str, dtype: torch.dtype) -> tuple[Any, Any]:
+    adapter_config = adapter_config_path(model_path)
+    is_adapter = adapter_config is not None
+
+    base_model_name: str | None = None
+    if is_adapter:
+        if PeftModel is None:
+            raise RuntimeError("peft is required to load a LoRA adapter. Install peft or pass a full model path.")
+        adapter_data = load_adapter_config(adapter_config)
+        base_model_name = adapter_data.get("base_model_name_or_path")
+        if not base_model_name:
+            raise RuntimeError(f"adapter_config.json does not contain base_model_name_or_path: {adapter_config}")
+        print(f"Detected LoRA adapter: {model_path}")
+        print(f"Loading base model: {base_model_name}")
+    else:
+        print(f"Loading full/base model: {model_path}")
+
+    tokenizer_source = tokenizer_source_for(model_path, base_model_name)
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=True)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    base_or_full_path = base_model_name if is_adapter else model_path
+    model = AutoModelForCausalLM.from_pretrained(
+        base_or_full_path,
+        torch_dtype=dtype,
+        device_map="auto" if torch.cuda.is_available() else None,
+        trust_remote_code=True,
+    )
+    if is_adapter:
+        model = PeftModel.from_pretrained(model, model_path)
+        print("Loaded LoRA adapter on top of base model.")
+
+    if not torch.cuda.is_available():
+        model.to("cpu")
+    model.eval()
+    return model, tokenizer
 
 
 def build_inputs(tokenizer: AutoTokenizer, prompt: str, device: torch.device) -> dict[str, torch.Tensor]:
@@ -60,20 +128,7 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-
-    tokenizer = AutoTokenizer.from_pretrained(args.model_path, trust_remote_code=True)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-
-    model = AutoModelForCausalLM.from_pretrained(
-        args.model_path,
-        torch_dtype=dtype,
-        device_map="auto" if torch.cuda.is_available() else None,
-        trust_remote_code=True,
-    )
-    if not torch.cuda.is_available():
-        model.to(device)
-    model.eval()
+    model, tokenizer = load_model_and_tokenizer(args.model_path, dtype)
 
     outputs: list[dict[str, str]] = []
     for row in tqdm(rows, desc="Generating"):

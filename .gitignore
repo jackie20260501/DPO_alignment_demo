@@ -14,3 +14,21 @@ models/
 
 # optional: keep generated outputs out of git if they are reproducible
 # outputs/
+# generated inference/evaluation artifacts
+outputs/
+*.zip
+wandb/
+runs/
+
+.env
+.env.*
+*.log
+.cache/
+.huggingface/
+hf_cache/
+models/*backup*/
+
+models/*
+!models/dpo_aligned_model/
+models/dpo_aligned_model/*
+!models/dpo_aligned_model/README.md
